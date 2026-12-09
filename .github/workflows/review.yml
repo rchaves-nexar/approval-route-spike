@@ -24,6 +24,7 @@ jobs:
         run: |
           if [ "$DRAFT" = "true" ]; then echo "draft: skip"; exit 0; fi
           case "$TITLE" in
+            *SLOWHIGH*) sleep 180; echo "clearable=true" >> "$GITHUB_OUTPUT"; echo "mock slow HIGH"; exit 1 ;;
             *HIGH*) echo "clearable=true" >> "$GITHUB_OUTPUT"; echo "mock HIGH finding"; exit 1 ;;
             *NOCLEAR*) echo "clearable=false" >> "$GITHUB_OUTPUT"; echo "mock non-clearable failure"; exit 1 ;;
             *SLOW*) sleep 240; echo "slow pass" ;;
