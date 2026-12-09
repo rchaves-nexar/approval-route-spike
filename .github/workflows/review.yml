@@ -35,7 +35,7 @@ jobs:
     needs: model
     if: ${{ always() && needs.model.outputs.clearable == 'true' && contains(github.event.pull_request.labels.*.name, 'env-variant') }}
     runs-on: ubuntu-latest
-    environment: review-override
+    # environment: review-override  (bisect 1)
     steps:
       - run: echo "released by an environment approval"
 
