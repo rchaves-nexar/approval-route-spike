@@ -1,0 +1,33 @@
+# Opens a test PR authored by github-actions[bot], so the repo owner is "not the PR author" and can approve.
+# A PR opened with GITHUB_TOKEN triggers no workflow; the operator then pushes one commit to its branch.
+name: Make test PR
+on:
+  workflow_dispatch:
+    inputs:
+      title: { required: true, type: string }
+      label: { required: true, type: choice, options: [env-variant, rerun-variant] }
+      draft: { required: false, type: boolean, default: false }
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  make:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Branch, commit, PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ inputs.title }}
+          LABEL: ${{ inputs.label }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          b="spike/$(date +%s)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$b"
+          date -u > "spike-$b.txt" 2>/dev/null || date -u > spike.txt
+          git add -A && git commit -qm "spike: $TITLE" && git push -q origin "$b"
+          d=""; [ "$DRAFT" = "true" ] && d="--draft"
+          gh label create "$LABEL" -f >/dev/null 2>&1 || true
+          gh pr create $d --base main --head "$b" --title "$TITLE" --body "spike" --label "$LABEL"

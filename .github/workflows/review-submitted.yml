@@ -1,0 +1,11 @@
+# Wake-up only: holds no permission and does nothing; its completion triggers rerun.yml (mirrors ADP's trigger).
+name: Review submitted
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+permissions: {}
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "review ${{ github.event.action }}"

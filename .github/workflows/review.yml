@@ -1,0 +1,81 @@
+# Spike for getnexar/agentic-data-platform#225: mock of pr-review.yml. No real review, no secrets.
+# ubuntu-latest is replaced by setup.sh (operator-confirmed GitHub-hosted runner, this personal throwaway repo only).
+# A PR whose title contains "HIGH" gets a failed, clearable "model". The required check is the `agentic-review`
+# gate job. Variant by label: `env-variant` waits on the `review-override` environment; `rerun-variant` has no wait
+# and relies on rerun.yml re-running the gate after an approving review.
+name: Agentic review
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  model:
+    name: ${{ github.event.pull_request.draft && 'agentic-review-model (draft)' || 'agentic-review-model' }}
+    runs-on: ubuntu-latest
+    outputs:
+      clearable: ${{ steps.verdict.outputs.clearable }}
+    steps:
+      - name: Mock verdict
+        id: verdict
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          if [ "$DRAFT" = "true" ]; then echo "draft: skip"; exit 0; fi
+          case "$TITLE" in
+            *HIGH*) echo "clearable=true" >> "$GITHUB_OUTPUT"; echo "mock HIGH finding"; exit 1 ;;
+            *NOCLEAR*) echo "clearable=false" >> "$GITHUB_OUTPUT"; echo "mock non-clearable failure"; exit 1 ;;
+            *SLOW*) sleep 240; echo "slow pass" ;;
+            *) echo "mock pass" ;;
+          esac
+
+  wait:
+    name: approval-wait
+    needs: model
+    if: ${{ always() && needs.model.outputs.clearable == 'true' && contains(github.event.pull_request.labels.*.name, 'env-variant') }}
+    runs-on: ubuntu-latest
+    environment: review-override
+    steps:
+      - run: echo "released by an environment approval"
+
+  gate:
+    name: ${{ github.event.pull_request.draft && 'agentic-review (draft)' || 'agentic-review' }}
+    needs: [model, wait]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+      actions: read
+    steps:
+      - name: Decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          MODEL: ${{ needs.model.result }}
+          CLEARABLE: ${{ needs.model.outputs.clearable }}
+          WAIT: ${{ needs.wait.result }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          echo "model=$MODEL clearable=$CLEARABLE wait=$WAIT draft=$DRAFT attempt=$ATTEMPT"
+          if [ "$DRAFT" = "true" ]; then echo "FAIL: draft"; exit 1; fi
+          if [ "$MODEL" = "success" ]; then echo "PASS: model green"; exit 0; fi
+          if [ "$MODEL" != "failure" ] || [ "$CLEARABLE" != "true" ]; then echo "FAIL: not clearable ($MODEL)"; exit 1; fi
+          head=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+          if [ "$head" != "$EVENT_HEAD" ]; then echo "FAIL: head moved ($head)"; exit 1; fi
+          echo "environment approvals for this run:"
+          gh api "repos/$REPO/actions/runs/$RUN_ID/approvals" --jq '.[] | "  \(.user.login) \(.state) \(.environments[].name)"' || echo "  (approvals API unreadable)"
+          ok=""
+          for u in $(gh api "repos/$REPO/pulls/$PR/reviews" --jq ".[] | select(.state==\"APPROVED\" and .commit_id==\"$EVENT_HEAD\" and .user.type==\"User\") | .user.login" | sort -u); do
+            [ "$u" = "$AUTHOR" ] && { echo "skip author $u"; continue; }
+            p=$(gh api "repos/$REPO/collaborators/$u/permission" --jq .permission 2>/dev/null || echo unreadable)
+            echo "approver $u permission=$p"
+            case "$p" in admin|write) ok="$u" ;; esac
+          done
+          if [ -n "$ok" ]; then echo "PASS: cleared by $ok"; exit 0; fi
+          echo "FAIL: no qualifying approving review on $EVENT_HEAD"; exit 1

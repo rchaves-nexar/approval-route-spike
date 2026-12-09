@@ -1,0 +1,29 @@
+# Variant 2': after an approving review, re-run only the `agentic-review` gate job of the head's latest review run.
+# Runs from main (workflow_run), with actions: write. Acts only on PRs labelled `rerun-variant`.
+name: Rerun gate
+on:
+  workflow_run:
+    workflows: ["Review submitted"]
+    types: [completed]
+permissions:
+  actions: write
+  pull-requests: read
+jobs:
+  rerun:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-run the gate job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          pr=$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" --jq '.[0].number')
+          echo "head=$HEAD_SHA pr=$pr"
+          [ -n "$pr" ] || { echo "no PR"; exit 0; }
+          gh api "repos/$REPO/pulls/$pr" --jq '[.labels[].name]' | grep -q rerun-variant || { echo "not rerun-variant"; exit 0; }
+          run=$(gh api "repos/$REPO/actions/workflows/review.yml/runs?head_sha=$HEAD_SHA&event=pull_request_target" --jq '.workflow_runs | sort_by(.id) | last | .id')
+          job=$(gh api "repos/$REPO/actions/runs/$run/jobs" --jq '.jobs[] | select(.name=="agentic-review") | .id')
+          echo "review run=$run gate job=$job"
+          [ -n "$job" ] || { echo "no gate job"; exit 1; }
+          gh api -X POST "repos/$REPO/actions/jobs/$job/rerun" && echo "rerun requested"
